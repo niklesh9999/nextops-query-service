@@ -1,5 +1,5 @@
 
-name: Build and deploy NextOps Backend
+name: Build and Deploy NextOps Backend
 
 on:
   push:
@@ -7,73 +7,85 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  APP_NAME: nextops-dev-backend
+  RESOURCE_GROUP: nextops-dev-rg
+
 jobs:
+
+  # -------------------------
+  # JOB 1: BUILD
+  # -------------------------
   build:
+    name: Build Python Backend
     runs-on: ubuntu-latest
 
-    permissions:
-      contents: read
-
     steps:
-      - name: Checkout code
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install dependencies
+      - name: Upgrade pip
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt --target=".python_packages/lib/site-packages"
 
-      - name: Upload artifact
+      - name: Install Python Dependencies
+        run: |
+          pip install -r requirements.txt \
+            --target=".python_packages/lib/site-packages"
+
+      - name: Verify Application Files
+        run: |
+          test -f main.py
+          test -f requirements.txt
+          test -d .python_packages/lib/site-packages
+          echo "Build verification successful"
+
+      - name: Create Deployment Package
+        run: |
+          zip -r nextops-backend.zip . \
+            -x ".git/*" \
+            -x ".github/*" \
+            -x "nextops-backend.zip" \
+            -x "__pycache__/*" \
+            -x "*.pyc"
+
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nextops-backend
-          path: |
-            .
-            !.git/
-            !.github/
+          name: nextops-backend-package
+          path: nextops-backend.zip
+          retention-days: 1
 
+  # -------------------------
+  # JOB 2: DEPLOY
+  # -------------------------
   deploy:
+    name: Deploy to Azure App Service
     runs-on: ubuntu-latest
     needs: build
 
-    permissions:
-      contents: read
+    environment:
+      name: production
 
     steps:
-      - name: Download artifact
+      - name: Download Build Artifact
         uses: actions/download-artifact@v4
         with:
-          name: nextops-backend
-          path: .
-
-      - name: Azure Login
-        uses: azure/login@v2
-        with:
-          creds: '{"clientId":"${{ secrets.AZURE_CLIENT_ID }}","clientSecret":"${{ secrets.AZURE_CLIENT_SECRET }}","subscriptionId":"${{ secrets.AZURE_SUBSCRIPTION_ID }}","tenantId":"${{ secrets.AZURE_TENANT_ID }}"}'
-
-      - name: Configure App Service
-        run: |
-          az webapp config set \
-            --resource-group nextops-dev-rg \
-            --name nextops-dev-backend \
-            --startup-file "python -m uvicorn main:app --host 0.0.0.0 --port 8000"
-
-          az webapp config appsettings set \
-            --resource-group nextops-dev-rg \
-            --name nextops-dev-backend \
-            --settings \
-              SCM_DO_BUILD_DURING_DEPLOYMENT=false \
-              ENABLE_ORYX_BUILD=false \
-              PYTHONPATH=/home/site/wwwroot/.python_packages/lib/site-packages
+          name: nextops-backend-package
 
       - name: Deploy to Azure Web App
         uses: azure/webapps-deploy@v3
         with:
-          app-name: nextops-dev-backend
-          package: .
+          app-name: ${{ env.APP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: nextops-backend.zip
           slot-name: production
