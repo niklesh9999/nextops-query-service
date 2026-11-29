@@ -1,3 +1,4 @@
+
 name: Build and deploy NextOps Backend
 
 on:
@@ -25,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt --target=".python_packages/lib/site-packages"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -48,6 +49,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: nextops-backend
+          path: .
 
       - name: Azure Login
         uses: azure/login@v2
@@ -65,11 +67,13 @@ jobs:
             --resource-group nextops-dev-rg \
             --name nextops-dev-backend \
             --settings \
-              SCM_DO_BUILD_DURING_DEPLOYMENT=true \
-              ENABLE_ORYX_BUILD=true
+              SCM_DO_BUILD_DURING_DEPLOYMENT=false \
+              ENABLE_ORYX_BUILD=false \
+              PYTHONPATH=/home/site/wwwroot/.python_packages/lib/site-packages
 
       - name: Deploy to Azure Web App
         uses: azure/webapps-deploy@v3
         with:
           app-name: nextops-dev-backend
           package: .
+          slot-name: production
